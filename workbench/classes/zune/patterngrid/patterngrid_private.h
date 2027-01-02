@@ -1,4 +1,4 @@
-/* Copyright (C) 2026, The AROS Development Team. All rights reserved. */
+/* Copyright (C) 2026-2027, The AROS Development Team. All rights reserved. */
 
 #ifndef PATTERNGRID_PRIVATE_H
 #define PATTERNGRID_PRIVATE_H
@@ -8,7 +8,8 @@
 struct PatternGrid_DATA
 {
     struct PatternGrid_Column *layout;
-    struct Hook *displayHook, *editHook;
+    struct Hook *displayHook, *editHook, *penHook;
+    ULONG pixelSize, fieldGap;
     ULONG rows, columns;
     ULONG row, column, field;
     ULONG firstRow, firstColumn, firstField, markerRow;

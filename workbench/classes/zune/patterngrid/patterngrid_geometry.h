@@ -1,4 +1,4 @@
-/* Copyright (C) 2026, The AROS Development Team. All rights reserved. */
+/* Copyright (C) 2026-2027, The AROS Development Team. All rights reserved. */
 
 #ifndef PATTERNGRID_GEOMETRY_H
 #define PATTERNGRID_GEOMETRY_H
@@ -63,11 +63,17 @@ static BOOL Grid_Contains(const struct PatternGrid_Range *r, ULONG row, ULONG co
         && col >= r->FirstColumn && col <= r->LastColumn;
 }
 
-/* Width is in pixels. Layout is validated; font width is a positive UWORD. */
+/* Width is in pixels. Padding is four in text mode, zero in pixel mode. */
 static ULONG Grid_FieldWidth(const struct PatternGrid_Column *col,
-    ULONG field, ULONG unit)
+    ULONG field, ULONG unit, ULONG padding)
 {
-    return (ULONG)col->Width[field] * unit + 4;
+    return (ULONG)col->Width[field] * unit + padding;
+}
+
+/* Clip the painted extent, not the gap, at the viewport edge. */
+static ULONG Grid_PaintedExtent(ULONG span, ULONG gap, ULONG visible)
+{
+    return Grid_Min(span - gap, visible);
 }
 
 /* Count intersecting rows, including a partial final row, bounded by the
@@ -82,13 +88,13 @@ static ULONG Grid_VisibleRows(ULONG rows, ULONG first, ULONG height, ULONG line)
 /* Count intersecting columns from a valid field origin, including partial
  * columns, using the supplied pixel width and nominal font width. */
 static ULONG Grid_VisibleColumns(const struct PatternGrid_Column *layout,
-    ULONG columns, ULONG first, ULONG firstField, ULONG width, ULONG unit)
+    ULONG columns, ULONG first, ULONG firstField, ULONG width, ULONG unit, ULONG padding)
 {
     ULONG c, f;
     for (c = first; c < columns && width; c++)
         for (f = c == first ? firstField : 0; f < layout[c].Fields; f++)
         {
-            ULONG span = Grid_FieldWidth(&layout[c], f, unit);
+            ULONG span = Grid_FieldWidth(&layout[c], f, unit, padding);
             if (span >= width)
                 return c - first + 1;
             width -= span;
@@ -99,15 +105,18 @@ static ULONG Grid_VisibleColumns(const struct PatternGrid_Column *layout,
 /* Map a horizontal pixel offset to a field from the current view origin.
  * Write the caller-provided indices only when a field is hit. */
 static BOOL Grid_Hit(const struct PatternGrid_Column *layout, ULONG columns,
-    ULONG first, ULONG firstField, ULONG x, ULONG unit, ULONG *column, ULONG *field)
+    ULONG first, ULONG firstField, ULONG x, ULONG unit, ULONG padding, ULONG gap,
+    ULONG *column, ULONG *field)
 {
     ULONG c, f;
     for (c = first; c < columns; c++)
         for (f = c == first ? firstField : 0; f < layout[c].Fields; f++)
         {
-            ULONG span = Grid_FieldWidth(&layout[c], f, unit);
+            ULONG span = Grid_FieldWidth(&layout[c], f, unit, padding);
             if (x < span)
             {
+                if (x >= span - gap)
+                    return FALSE;
                 *column = c;
                 *field = f;
                 return TRUE;
@@ -121,7 +130,7 @@ static BOOL Grid_Hit(const struct PatternGrid_Column *layout, ULONG columns,
  * move the origin to the cursor field, even when that field is too wide. */
 static void Grid_EnsureView(const struct PatternGrid_Column *layout,
     ULONG *first, ULONG *firstField, ULONG col, ULONG field,
-    ULONG width, ULONG unit)
+    ULONG width, ULONG unit, ULONG padding)
 {
     ULONG c, f;
     if (col < *first || (col == *first && field < *firstField))
@@ -129,7 +138,7 @@ static void Grid_EnsureView(const struct PatternGrid_Column *layout,
     for (c = *first; c <= col; c++)
         for (f = c == *first ? *firstField : 0; f < layout[c].Fields; f++)
         {
-            ULONG span = Grid_FieldWidth(&layout[c], f, unit);
+            ULONG span = Grid_FieldWidth(&layout[c], f, unit, padding);
             if (span > width)
                 goto move;
             if (c == col && f == field)

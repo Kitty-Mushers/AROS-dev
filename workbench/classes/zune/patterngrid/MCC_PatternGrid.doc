@@ -15,6 +15,9 @@ PatternGrid.mcc/MUIA_PatternGrid_MarkerRow
 PatternGrid.mcc/MUIA_PatternGrid_ReadOnly
 PatternGrid.mcc/MUIA_PatternGrid_Quiet
 PatternGrid.mcc/MUIA_PatternGrid_Changed
+PatternGrid.mcc/MUIA_PatternGrid_PixelSize
+PatternGrid.mcc/MUIA_PatternGrid_FieldGap
+PatternGrid.mcc/MUIA_PatternGrid_PenHook
 PatternGrid.mcc/MUIM_PatternGrid_SetModel
 PatternGrid.mcc/MUIM_PatternGrid_SetCursor
 PatternGrid.mcc/MUIM_PatternGrid_SetView
@@ -37,8 +40,9 @@ PatternGrid.mcc/MUIC_PatternGrid
     DESCRIPTION
         Display and edit a rectangular model with zero-based row, column,
         and field indices. Each column has one or more fixed-width fields;
-        field widths are measured in nominal character widths. The class
-        uses the object's font (fixed by default) and MUI pens.
+        field widths are measured in nominal character widths by default.
+        PixelSize selects pixel-based pitches. The class uses the object's
+        font (fixed by default) and MUI pens.
 
         The application owns the model. The class copies the column
         descriptors, not the contents of the cells. The class requests text
@@ -48,8 +52,8 @@ PatternGrid.mcc/MUIC_PatternGrid
 
     NOTES
         Call methods in the task that owns the MUI application. Keep
-        borrowed hooks and their data alive until model replacement or
-        disposal.
+        borrowed model hooks and their data alive until model replacement or
+        disposal, and the pen hook until disposal.
         Hooks run synchronously. Do not call mutating grid methods from a
         hook, change the window handler list, or dispose the object during
         hooks or notifications. Defer such operations to the event loop.
@@ -199,6 +203,41 @@ PatternGrid.mcc/MUIA_PatternGrid_Changed
         notification. MUIA_PatternGrid_Quiet does not suppress notifications.
         Layout alone does not emit this notification; query the viewport
         after layout.
+
+PatternGrid.mcc/MUIA_PatternGrid_PixelSize
+
+    NAME
+        MUIA_PatternGrid_PixelSize -- [I.G], ULONG
+
+    FUNCTION
+        Pixel pitch of a row and width unit of a field. Zero (default)
+        retains font-based geometry. Values 1 through
+        MUIV_PatternGrid_MaxPixelSize select pixel geometry; a field of
+        width one has the same pitch as a row. The value is fixed at creation.
+
+PatternGrid.mcc/MUIA_PatternGrid_FieldGap
+
+    NAME
+        MUIA_PatternGrid_FieldGap -- [I.G], ULONG
+
+    FUNCTION
+        Right and bottom gap, in pixels, within the field and row pitches.
+        Default zero. Requires pixel geometry and must be smaller than
+        PixelSize. Hits in the gap are ignored. The value is fixed at creation.
+
+PatternGrid.mcc/MUIA_PatternGrid_PenHook
+
+    NAME
+        MUIA_PatternGrid_PenHook -- [I.G], struct Hook *
+
+    FUNCTION
+        Optional synchronous hook for the background of an unselected field.
+        The message is a PatternGrid_PenMessage. Return a valid screen pen
+        from 0 through 255, or MUIV_PatternGrid_DefaultPen for the MUI
+        background pen. Other values use the default. The hook is called
+        even when no text fits. Selection, marker and cursor use MUI pens.
+        The application owns the hook and pen allocations and keeps them
+        valid while the grid uses them. Default NULL; fixed at creation.
 
 PatternGrid.mcc/MUIM_PatternGrid_SetModel
 

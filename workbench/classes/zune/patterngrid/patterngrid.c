@@ -1,4 +1,4 @@
-/* Copyright (C) 2026, The AROS Development Team. All rights reserved. */
+/* Copyright (C) 2026-2027, The AROS Development Team. All rights reserved. */
 
 #define MUIMASTER_YES_INLINE_STDARG
 #include <devices/inputevent.h>
@@ -28,8 +28,9 @@
 *   DESCRIPTION
 *       Display and edit a rectangular model with zero-based row, column,
 *       and field indices. Each column has one or more fixed-width fields;
-*       field widths are measured in nominal character widths. The class
-*       uses the object's font (fixed by default) and MUI pens.
+*       field widths are measured in nominal character widths by default.
+*       PixelSize selects pixel-based pitches. The class uses the object's
+*       font (fixed by default) and MUI pens.
 *
 *       The application owns the model. The class copies the column
 *       descriptors, not the contents of the cells. The class requests text
@@ -39,8 +40,8 @@
 *
 *   NOTES
 *       Call methods in the task that owns the MUI application. Keep
-*       borrowed hooks and their data alive until model replacement or
-*       disposal.
+*       borrowed model hooks and their data alive until model replacement or
+*       disposal, and the pen hook until disposal.
 *       Hooks run synchronously. Do not call mutating grid methods from a
 *       hook, change the window handler list, or dispose the object during
 *       hooks or notifications. Defer such operations to the event loop.
@@ -221,6 +222,47 @@
 *
 */
 
+/****** PatternGrid.mcc/MUIA_PatternGrid_PixelSize **********************
+*
+*   NAME
+*       MUIA_PatternGrid_PixelSize -- [I.G], ULONG
+*
+*   FUNCTION
+*       Pixel pitch of a row and width unit of a field. Zero (default)
+*        retains font-based geometry. Values 1 through
+*        MUIV_PatternGrid_MaxPixelSize select pixel geometry; a field of
+*        width one has the same pitch as a row. The value is fixed at creation.
+*
+*/
+
+/****** PatternGrid.mcc/MUIA_PatternGrid_FieldGap ***********************
+*
+*   NAME
+*       MUIA_PatternGrid_FieldGap -- [I.G], ULONG
+*
+*   FUNCTION
+*       Right and bottom gap, in pixels, within the field and row pitches.
+*        Default zero. Requires pixel geometry and must be smaller than
+*        PixelSize. Hits in the gap are ignored. The value is fixed at creation.
+*
+*/
+
+/****** PatternGrid.mcc/MUIA_PatternGrid_PenHook ************************
+*
+*   NAME
+*       MUIA_PatternGrid_PenHook -- [I.G], struct Hook *
+*
+*   FUNCTION
+*       Optional synchronous hook for the background of an unselected field.
+*        The message is a PatternGrid_PenMessage. Return a valid screen pen
+*        from 0 through 255, or MUIV_PatternGrid_DefaultPen for the MUI
+*        background pen. Other values use the default. The hook is called
+*        even when no text fits. Selection, marker and cursor use MUI pens.
+*        The application owns the hook and pen allocations and keeps them
+*        valid while the grid uses them. Default NULL; fixed at creation.
+*
+*/
+
 /* Return the nonnegative width of the inner drawing area. */
 static ULONG Grid_Width(Object *obj)
 {
@@ -234,15 +276,25 @@ static ULONG Grid_Height(Object *obj)
 }
 
 /* Return the nominal character width; use one pixel without a usable font width. */
-static ULONG Grid_Unit(Object *obj)
+static ULONG Grid_Unit(Object *obj, const struct PatternGrid_DATA *data)
 {
+    if (data->pixelSize)
+        return data->pixelSize;
     return _font(obj) && _font(obj)->tf_XSize > 0 ? _font(obj)->tf_XSize : 1;
 }
 
 /* Return the row height including four pixels of padding, or five without a font. */
-static ULONG Grid_Line(Object *obj)
+static ULONG Grid_Line(Object *obj, const struct PatternGrid_DATA *data)
 {
+    if (data->pixelSize)
+        return data->pixelSize;
     return _font(obj) ? (ULONG)_font(obj)->tf_YSize + 4 : 5;
+}
+
+/* The legacy field has four pixels of padding, the pixel field has none. */
+static ULONG Grid_Padding(const struct PatternGrid_DATA *data)
+{
+    return data->pixelSize ? 0 : 4;
 }
 
 /* Request pending full or partial redraws only while shown and not quiet.
@@ -330,7 +382,7 @@ static BOOL Grid_Ensure(Object *obj, struct PatternGrid_DATA *data)
     ULONG visible;
     if (data->row == MUIV_PatternGrid_None || !data->shown)
         return FALSE;
-    visible = Grid_Height(obj) / Grid_Line(obj);
+    visible = Grid_Height(obj) / Grid_Line(obj, data);
     if (!visible)
         visible = 1;
     if (data->row < data->firstRow)
@@ -338,7 +390,7 @@ static BOOL Grid_Ensure(Object *obj, struct PatternGrid_DATA *data)
     else if (data->row - data->firstRow >= visible)
         data->firstRow = data->row - visible + 1;
     Grid_EnsureView(data->layout, &data->firstColumn, &data->firstField,
-        data->column, data->field, Grid_Width(obj), Grid_Unit(obj));
+        data->column, data->field, Grid_Width(obj), Grid_Unit(obj, data), Grid_Padding(data));
     return row != data->firstRow || col != data->firstColumn || field != data->firstField;
 }
 
@@ -359,6 +411,14 @@ static void Grid_SetDragging(struct PatternGrid_DATA *data, BOOL active)
 IPTR PatternGrid__OM_NEW(Class *cl, Object *obj, struct opSet *msg)
 {
     struct PatternGrid_DATA *data;
+    IPTR size = GetTagData(MUIA_PatternGrid_PixelSize, 0, msg->ops_AttrList);
+    IPTR gap = GetTagData(MUIA_PatternGrid_FieldGap, 0, msg->ops_AttrList);
+    struct Hook *penHook = (struct Hook *)GetTagData(MUIA_PatternGrid_PenHook,
+        0, msg->ops_AttrList);
+    if (size != (UWORD)size || gap != (UWORD)gap
+        || size > MUIV_PatternGrid_MaxPixelSize || (gap && (!size || gap >= size))
+        || (penHook && !penHook->h_Entry))
+        return 0;
     obj = (Object *)DoSuperNewTags(cl, obj, NULL,
         MUIA_Font, MUIV_Font_Fixed, MUIA_CycleChain, TRUE,
         MUIA_FillArea, TRUE, TAG_MORE, (IPTR)msg->ops_AttrList);
@@ -366,6 +426,9 @@ IPTR PatternGrid__OM_NEW(Class *cl, Object *obj, struct opSet *msg)
         return 0;
     data = INST_DATA(cl, obj);
     memset(data, 0, sizeof(*data));
+    data->pixelSize = size;
+    data->fieldGap = gap;
+    data->penHook = penHook;
     data->row = data->column = data->field = MUIV_PatternGrid_None;
     data->markerRow = GetTagData(MUIA_PatternGrid_MarkerRow,
         MUIV_PatternGrid_None, msg->ops_AttrList);
@@ -451,14 +514,17 @@ IPTR PatternGrid__OM_GET(Class *cl, Object *obj, struct opGet *msg)
         case MUIA_PatternGrid_ReadOnly: val = data->readOnly; break;
         case MUIA_PatternGrid_Quiet: val = data->quiet; break;
         case MUIA_PatternGrid_Changed: val = data->changed; break;
+        case MUIA_PatternGrid_PixelSize: val = data->pixelSize; break;
+        case MUIA_PatternGrid_FieldGap: val = data->fieldGap; break;
+        case MUIA_PatternGrid_PenHook: val = (IPTR)data->penHook; break;
         case MUIA_PatternGrid_VisibleRows:
             val = data->shown ? Grid_VisibleRows(data->rows, data->firstRow,
-                Grid_Height(obj), Grid_Line(obj)) : 0;
+                Grid_Height(obj), Grid_Line(obj, data)) : 0;
             break;
         case MUIA_PatternGrid_VisibleColumns:
             val = data->shown && data->rows ? Grid_VisibleColumns(data->layout,
                 data->columns, data->firstColumn, data->firstField,
-                Grid_Width(obj), Grid_Unit(obj)) : 0;
+                Grid_Width(obj), Grid_Unit(obj, data), Grid_Padding(data)) : 0;
             break;
         default: return DoSuperMethodA(cl, obj, (Msg)msg);
     }
@@ -1042,14 +1108,39 @@ IPTR PatternGrid__MUIM_Hide(Class *cl, Object *obj, struct MUIP_Hide *msg)
  * when the row fits and the field has room; bound the returned length
  * and actual glyph extents before rendering. Draw marker and cursor independently. */
 static void Grid_DrawField(Object *obj, struct PatternGrid_DATA *data,
-    ULONG row, ULONG col, ULONG field, LONG x, LONG y, ULONG w, ULONG h)
+    ULONG row, ULONG col, ULONG field, LONG x, LONG y, ULONG w, ULONG h,
+    ULONG span, ULONG line)
 {
     struct RastPort *rp = _rp(obj);
     struct PatternGrid_DisplayMessage m;
     struct TextExtent extent;
     BOOL selected = data->selected && Grid_Contains(&data->selection, row, col);
     BOOL cursor = row == data->row && col == data->column && field == data->field;
-    SetAPen(rp, _pens(obj)[selected ? MPEN_FILL : MPEN_BACKGROUND]);
+    ULONG pen = _pens(obj)[selected ? MPEN_FILL : MPEN_BACKGROUND];
+    if (data->fieldGap)
+    {
+        ULONG pw = Grid_PaintedExtent(span, data->fieldGap, w);
+        ULONG ph = Grid_PaintedExtent(line, data->fieldGap, h);
+        if (pw < w || ph < h)
+        {
+            SetAPen(rp, _pens(obj)[MPEN_BACKGROUND]);
+            RectFill(rp, x, y, x + (LONG)w - 1, y + (LONG)h - 1);
+        }
+        w = pw;
+        h = ph;
+    }
+    if (!selected && data->penHook)
+    {
+        struct PatternGrid_PenMessage pm;
+        IPTR value;
+        pm.Row = row;
+        pm.Column = col;
+        pm.Field = field;
+        value = CallHookPkt(data->penHook, obj, &pm);
+        if (value == (UBYTE)value)
+            pen = value;
+    }
+    SetAPen(rp, pen);
     RectFill(rp, x, y, x + (LONG)w - 1, y + (LONG)h - 1);
     if (row == data->markerRow)
     {
@@ -1057,7 +1148,7 @@ static void Grid_DrawField(Object *obj, struct PatternGrid_DATA *data,
         Move(rp, x, y);
         Draw(rp, x + (LONG)w - 1, y);
     }
-    if (w > 4 && h >= Grid_Line(obj))
+    if (w > 4 && h >= (ULONG)_font(obj)->tf_YSize + 4)
     {
         ULONG n;
         IPTR count;
@@ -1084,9 +1175,12 @@ static void Grid_DrawField(Object *obj, struct PatternGrid_DATA *data,
             Text(rp, m.Text, n);
         }
     }
-    SetAPen(rp, _pens(obj)[cursor ? MPEN_MARK : MPEN_SHADOW]);
-    Move(rp, x + (LONG)w - 1, y);
-    Draw(rp, x + (LONG)w - 1, y + (LONG)h - 1);
+    if (cursor || !data->pixelSize)
+    {
+        SetAPen(rp, _pens(obj)[cursor ? MPEN_MARK : MPEN_SHADOW]);
+        Move(rp, x + (LONG)w - 1, y);
+        Draw(rp, x + (LONG)w - 1, y + (LONG)h - 1);
+    }
     if (cursor)
     {
         Draw(rp, x, y + (LONG)h - 1);
@@ -1111,8 +1205,8 @@ IPTR PatternGrid__MUIM_Draw(Class *cl, Object *obj, struct MUIP_Draw *msg)
     height = Grid_Height(obj);
     if (!width || !height)
         return result;
-    unit = Grid_Unit(obj);
-    line = Grid_Line(obj);
+    unit = Grid_Unit(obj, data);
+    line = Grid_Line(obj, data);
     full = data->fullRedraw || (msg->flags & MADF_DRAWOBJECT) || !data->dirtyValid;
     data->busy = TRUE;
     if (full)
@@ -1130,10 +1224,11 @@ IPTR PatternGrid__MUIM_Draw(Class *cl, Object *obj, struct MUIP_Draw *msg)
             for (field = col == data->firstColumn ? data->firstField : 0;
                 field < data->layout[col].Fields && dx < width; field++, dx += w)
             {
-                w = Grid_Min(Grid_FieldWidth(&data->layout[col], field, unit), width - dx);
+                ULONG span = Grid_FieldWidth(&data->layout[col], field, unit, Grid_Padding(data));
+                w = Grid_Min(span, width - dx);
                 if (full || Grid_Contains(&data->dirty, row, col))
                     Grid_DrawField(obj, data, row, col, field, _mleft(obj) + (LONG)dx,
-                        _mtop(obj) + (LONG)dy, w, h);
+                        _mtop(obj) + (LONG)dy, w, h, span, line);
             }
     }
     data->busy = data->dirtyValid = data->fullRedraw = FALSE;
@@ -1179,9 +1274,13 @@ IPTR PatternGrid__MUIM_HandleEvent(Class *cl, Object *obj, struct MUIP_HandleEve
         y = imsg->MouseY - _mtop(obj);
         if (x < 0 || y < 0 || (ULONG)x >= Grid_Width(obj) || (ULONG)y >= Grid_Height(obj))
             return 0;
-        row = data->firstRow + (ULONG)y / Grid_Line(obj);
+        if (data->fieldGap && (ULONG)y % Grid_Line(obj, data)
+            >= Grid_Line(obj, data) - data->fieldGap)
+            return 0;
+        row = data->firstRow + (ULONG)y / Grid_Line(obj, data);
         if (row >= data->rows || !Grid_Hit(data->layout, data->columns,
-            data->firstColumn, data->firstField, x, Grid_Unit(obj), &col, &field))
+            data->firstColumn, data->firstField, x, Grid_Unit(obj, data),
+            Grid_Padding(data), data->fieldGap, &col, &field))
             return 0;
         if (imsg->Class == IDCMP_MOUSEBUTTONS)
         {
@@ -1226,13 +1325,13 @@ IPTR PatternGrid__MUIM_HandleEvent(Class *cl, Object *obj, struct MUIP_HandleEve
         case MUIKEY_BOTTOM: row = data->rows - 1; break;
         case MUIKEY_PAGEUP:
         {
-            ULONG step = Grid_Max(1, Grid_Height(obj) / Grid_Line(obj));
+            ULONG step = Grid_Max(1, Grid_Height(obj) / Grid_Line(obj, data));
             row -= Grid_Min(row, step);
             break;
         }
         case MUIKEY_PAGEDOWN:
         {
-            ULONG step = Grid_Max(1, Grid_Height(obj) / Grid_Line(obj));
+            ULONG step = Grid_Max(1, Grid_Height(obj) / Grid_Line(obj, data));
             row += Grid_Min(data->rows - 1 - row, step);
             break;
         }

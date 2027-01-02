@@ -1,7 +1,7 @@
 #ifndef ZUNE_PATTERNGRID_H
 #define ZUNE_PATTERNGRID_H
 
-/* Copyright (C) 2026, The AROS Development Team. All rights reserved. */
+/* Copyright (C) 2026-2027, The AROS Development Team. All rights reserved. */
 
 #include <libraries/mui.h>
 #include <utility/hooks.h>
@@ -24,6 +24,10 @@
 #define MUIA_PatternGrid_Changed        (MUIB_PatternGrid | 0x0d) /* ..GN ULONG */
 #define MUIA_PatternGrid_FirstField     (MUIB_PatternGrid | 0x0e) /* ..G ULONG */
 
+#define MUIA_PatternGrid_PixelSize      (MUIB_PatternGrid | 0x0f) /* I.G ULONG */
+#define MUIA_PatternGrid_FieldGap       (MUIB_PatternGrid | 0x10) /* I.G ULONG */
+#define MUIA_PatternGrid_PenHook        (MUIB_PatternGrid | 0x11) /* I.G struct Hook * */
+
 #define MUIM_PatternGrid_SetModel       (MUIB_PatternGrid | 0x20)
 #define MUIM_PatternGrid_SetCursor      (MUIB_PatternGrid | 0x21)
 #define MUIM_PatternGrid_SetView        (MUIB_PatternGrid | 0x22)
@@ -41,6 +45,8 @@
 #define MUIV_PatternGrid_MaxFields 16
 #define MUIV_PatternGrid_MaxText 64
 #define MUIV_PatternGrid_MaxClipboard (1024UL * 1024UL)
+#define MUIV_PatternGrid_MaxPixelSize 256
+#define MUIV_PatternGrid_DefaultPen ((IPTR)-1)
 
 struct PatternGrid_Column
 {
@@ -58,6 +64,12 @@ struct PatternGrid_DisplayMessage
 {
     ULONG Row, Column, Field;
     char Text[MUIV_PatternGrid_MaxText + 1];
+};
+
+/* The pen hook returns a screen pen (0..255) or MUIV_PatternGrid_DefaultPen. */
+struct PatternGrid_PenMessage
+{
+    ULONG Row, Column, Field;
 };
 
 /* The edit hook returns TRUE if the model changed. */
